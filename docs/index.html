@@ -51,19 +51,33 @@ label.check input{width:20px;height:20px;flex:none}
 small{color:var(--dim);display:block}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 #test{min-height:24px;font-size:14px;margin:10px 0;overflow-wrap:anywhere}
+.chip{display:flex;flex-direction:column;justify-content:center;min-height:56px;max-width:min(260px,70vw);border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-size:14px;line-height:1.35;background:var(--bg)}
+.chip b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip small{font-size:12px}
+.files{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin-bottom:6px}
+.cap{font-size:12px;color:var(--dim);text-align:right;margin-top:4px}
+.hrow{display:flex;gap:8px;margin-bottom:8px}
+.hrow .open{flex:1;min-width:0;text-align:left;padding:8px 12px}
+.hrow .open b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .open[aria-current]{border-color:var(--act);border-width:2px}
+#verr{min-height:24px;font-size:14px;color:var(--bad);margin-bottom:8px}
+hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+button.link{border:0;padding:0;text-decoration:underline;color:var(--dim);margin-top:8px}
+dialog p{margin:0 0 14px}
 </style>
 </head>
 <body>
 <header>
   <div><h1>Ruang Chat</h1><span id="info"></span></div>
-  <button id="new" type="button">Chat baru</button>
+  <button id="new" type="button">Baru</button>
+  <button id="hist" type="button">Riwayat</button>
   <button id="open" type="button">Atur</button>
 </header>
-<main id="log"><p id="empty">Tulis pertanyaan di bawah untuk mulai. Chat tidak disimpan di browser dan hilang saat halaman ditutup atau dimuat ulang.<br><br>AI juga bisa membaca gambar atau screenshot: pakai tombol gambar, tempel dengan Ctrl+V, atau seret file ke sini.</p></main>
+<main id="log"><p id="empty">Tulis pertanyaan di bawah untuk mulai.<br><br>Kamu bisa melampirkan gambar, screenshot, PDF, Word, Excel, PowerPoint, atau file teks: pakai tombol klip, tempel dengan Ctrl+V, atau seret file ke sini.<br><br><span id="arch"></span></p></main>
 <form class="send" id="send">
-  <div id="tray" aria-label="Gambar yang akan dikirim" hidden></div>
-  <button type="button" id="attach" aria-label="Lampirkan gambar" title="Lampirkan gambar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></button>
-  <input type="file" id="file" accept="image/*" multiple hidden>
+  <div id="tray" aria-label="Lampiran yang akan dikirim" hidden></div>
+  <button type="button" id="attach" aria-label="Lampirkan gambar atau file" title="Lampirkan gambar atau file"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+  <input type="file" id="file" multiple hidden>
   <textarea id="q" rows="1" autocomplete="off" aria-label="Pesan" placeholder="Tulis pesan"></textarea>
   <button class="main" id="go">Kirim</button>
 </form>
@@ -75,26 +89,55 @@ small{color:var(--dim);display:block}
     <label class="check"><input id="keep" type="checkbox"><span>Simpan key di browser ini<small>Kalau tidak dicentang, key hilang saat tab ditutup.</small></span></label>
     <label>Model<input id="model" required list="models" autocapitalize="off" spellcheck="false"><datalist id="models"></datalist></label>
     <label>Instruksi untuk AI (opsional)<textarea id="sys" rows="3"></textarea></label>
+    <hr>
+    <label class="check"><input id="red" type="checkbox"><span>Sensor data pribadi sebelum dikirim<small>Nomor 9 digit atau lebih (HP, NIK, rekening), email, dan nama di bawah diganti kode seperti [NAMA_1]. Di layarmu tetap tampil asli. Gambar tidak ikut disensor.</small></span></label>
+    <label>Nama atau kata lain yang disensor (satu per baris)<textarea id="words" rows="3" autocapitalize="off" spellcheck="false"></textarea><small id="wnote"></small></label>
+    <hr>
+    <p id="vstat"></p>
+    <div class="row"><button type="button" id="vbtn"></button><button type="button" id="vdel">Hapus semua arsip</button></div>
+    <hr>
     <div class="row"><button class="main">Simpan</button><button type="button" id="check">Tes koneksi</button><button type="button" id="close">Tutup</button></div>
     <div id="test" role="status"></div>
-    <button type="button" id="forget">Hapus key dan chat</button>
+    <button type="button" id="forget">Hapus API key dari browser</button>
   </form>
 </dialog>
-<script>
-'use strict';
-const DEFAULTS = { base: 'https://api.nusagate.com/v1', model: 'deepseek-v4.1-flash-uncensored', sys: '' };
+<dialog id="vdlg" aria-labelledby="vt">
+  <form id="vform">
+    <h2 id="vt"></h2>
+    <p id="vtext"></p>
+    <label>Kata sandi (minimal 8 karakter)<input id="vpass" type="password" required minlength="8"></label>
+    <label id="v2wrap">Ulangi kata sandi<input id="vpass2" type="password" autocomplete="new-password"></label>
+    <div id="verr" role="alert"></div>
+    <div class="row"><button class="main" id="vgo"></button><button type="button" id="vskip"></button></div>
+    <button type="button" class="link" id="vwipe">Lupa kata sandi? Hapus arsip dan mulai baru</button>
+  </form>
+</dialog>
+<dialog id="hdlg" aria-labelledby="ht">
+  <h2 id="ht">Riwayat chat</h2>
+  <div id="hlist"></div>
+  <div class="row"><button type="button" id="hlock">Kunci arsip</button><button type="button" id="hclose">Tutup</button></div>
+</dialog>
+<script type="module">
+import { redact, restore, newMap, countTags, hasTags } from './lib/redact.js';
+import { vault } from './lib/vault.js';
+import { extractFile, ACCEPT } from './lib/extract.js';
+const DEFAULTS = { base: 'https://api.nusagate.com/v1', model: 'deepseek-v4.1-flash-uncensored', sys: '', redact: true };
 const NS = 'ruangchat.';
 const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(NS + k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} };
 let cfg = { ...DEFAULTS, ...load('cfg', {}) };
 let key = sessionStorage.getItem(NS + 'key') || localStorage.getItem(NS + 'key') || '';
-let chat = []; // hanya di memori tab, tidak pernah ditulis ke penyimpanan
-localStorage.removeItem(NS + 'chat'); // bersihkan riwayat dari versi lama
+let chat = [];               // pesan chat yang sedang dibuka; ke disk hanya lewat arsip terenkripsi
+let cur = { map: newMap() }; // info chat yang sedang dibuka (id, judul) dan peta sensor-nya
+let words = [];              // nama yang disensor; disimpan di arsip terenkripsi, bukan localStorage
+localStorage.removeItem(NS + 'chat'); // bersihkan riwayat tidak terenkripsi dari versi lama
 let ctl = null;
-let pending = []; // gambar yang menunggu dikirim (data URL), hanya di memori
+let pending = []; // lampiran yang menunggu dikirim: {kind:'img',url} | {kind:'file',...} | {kind:'busy',name}
 let caps = {};    // id model -> input_modalities dari /models
-const MAX_IMGS = 4, MAX_SIDE = 2048;
+const MAX_IMGS = 4, MAX_ITEMS = 6, MAX_SIDE = 2048;
+const TAG_NOTE = 'Sebagian data pribadi di percakapan ini diganti kode seperti [NAMA_1], [NOMOR_1], atau [EMAIL_1]. Kalau perlu menyebutnya, tulis kode itu persis apa adanya, termasuk kurung sikunya.';
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
 // Semua teks dari API masuk lewat textContent, tidak pernah sebagai HTML.
 function render(el, text) {
@@ -117,11 +160,17 @@ function render(el, text) {
     }
   });
 }
-function bubble(role, text, imgs = []) {
+function chip(f, status) {
+  const c = el('div', 'chip');
+  c.append(el('b', null, f.name), el('small', null, status || [f.info, `≈${Math.ceil(f.text.length / 4).toLocaleString('id-ID')} token`, f.cut && 'dipotong'].filter(Boolean).join(' · ')));
+  return c;
+}
+function bubble(role, text, imgs = [], files = []) {
   $('empty').hidden = true;
   const m = document.createElement('div'), b = document.createElement('div');
   m.className = 'msg ' + role; b.className = 'body';
-  if (imgs.length) {
+  if (files?.length) { const w = el('div', 'files'); files.forEach(f => w.append(chip(f))); m.append(w); }
+  if (imgs?.length) {
     const w = document.createElement('div'); w.className = 'imgs';
     imgs.forEach((src, i) => { const im = new Image(); im.src = src; im.alt = `Gambar terlampir ${i + 1}`; w.append(im); });
     m.append(w);
@@ -129,11 +178,11 @@ function bubble(role, text, imgs = []) {
   m.append(b); $('log').append(m);
   render(b, text); b.hidden = !text; return b;
 }
-function addCopy(body, text) {
+function addCopy(body, get) {
   const c = document.createElement('button');
   c.type = 'button'; c.className = 'copy'; c.textContent = 'Salin';
   c.onclick = async () => {
-    try { await navigator.clipboard.writeText(text); c.textContent = 'Tersalin'; }
+    try { await navigator.clipboard.writeText(get()); c.textContent = 'Tersalin'; }
     catch { c.textContent = 'Gagal menyalin'; }
     setTimeout(() => c.textContent = 'Salin', 1500);
   };
@@ -142,7 +191,10 @@ function addCopy(body, text) {
 function redraw() {
   document.querySelectorAll('.msg').forEach(n => n.remove());
   $('empty').hidden = !!chat.length;
-  chat.forEach(m => { const b = bubble(m.role, m.content, m.imgs); if (m.role === 'assistant') addCopy(b, m.content); });
+  chat.forEach(m => {
+    if (m.role === 'assistant') { const b = bubble(m.role, restore(m.content, cur.map)); addCopy(b, () => restore(m.content, cur.map)); }
+    else addCap(bubble(m.role, m.content, m.imgs, m.files), m, apiText(m));
+  });
   bottom();
 }
 const bottom = () => { $('log').scrollTop = $('log').scrollHeight; };
@@ -214,12 +266,13 @@ const supportsImages = () => { const m = caps[cfg.model]; return !Array.isArray(
 const noImgMsg = () => `Model ${cfg.model} tidak bisa membaca gambar. Ganti model di Atur.`;
 function note(msg) { bubble('error', msg); bottom(); }
 function drawTray() {
-  $('tray').replaceChildren(...pending.map((src, i) => {
-    const d = document.createElement('div'), im = new Image(), x = document.createElement('button');
-    d.className = 'thumb'; im.src = src; im.alt = `Gambar ${i + 1}`;
-    x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', `Hapus gambar ${i + 1}`);
-    x.onclick = () => { pending.splice(i, 1); drawTray(); $('q').focus(); };
-    d.append(im, x); return d;
+  $('tray').replaceChildren(...pending.map((it, i) => {
+    const d = el('div', 'thumb'), x = el('button', null, '×');
+    x.type = 'button';
+    if (it.kind === 'img') { const im = new Image(); im.src = it.url; im.alt = `Gambar ${i + 1}`; d.append(im); x.setAttribute('aria-label', `Hapus gambar ${i + 1}`); }
+    else { d.append(it.kind === 'busy' ? chip(it, 'Membaca file…') : chip(it)); x.setAttribute('aria-label', `Hapus ${it.name}`); }
+    x.onclick = () => { const j = pending.indexOf(it); if (j >= 0) pending.splice(j, 1); drawTray(); $('q').focus(); };
+    d.append(x); return d;
   }));
   $('tray').hidden = !pending.length;
 }
@@ -227,69 +280,105 @@ async function addFiles(list) {
   const files = [...list]; if (!files.length) return;
   const errs = [];
   for (const f of files) {
-    if (pending.length >= MAX_IMGS) { errs.push(`Maksimal ${MAX_IMGS} gambar per pesan.`); break; }
-    try { const url = await toDataUrl(f); if (pending.length < MAX_IMGS) { pending.push(url); drawTray(); } }
-    catch (x) { errs.push(x.message); }
+    if (pending.length >= MAX_ITEMS) { errs.push(`Maksimal ${MAX_ITEMS} lampiran per pesan.`); break; }
+    const isImg = f.type.startsWith('image/') && !f.type.includes('svg');
+    if (isImg && pending.filter(p => p.kind === 'img').length >= MAX_IMGS) { errs.push(`Maksimal ${MAX_IMGS} gambar per pesan.`); continue; }
+    try {
+      if (isImg) pending.push({ kind: 'img', url: await toDataUrl(f) });
+      else {
+        const ph = { kind: 'busy', name: f.name || 'file' };
+        pending.push(ph); drawTray();
+        try { const x = await extractFile(f), j = pending.indexOf(ph); if (j >= 0) pending[j] = { kind: 'file', ...x }; }
+        finally { const j = pending.indexOf(ph); if (j >= 0) pending.splice(j, 1); }
+      }
+    } catch (x) { errs.push(x.message); }
+    drawTray();
   }
-  if (pending.length && !supportsImages()) errs.push(noImgMsg());
+  if (pending.some(p => p.kind === 'img') && !supportsImages()) errs.push(noImgMsg());
   if (errs.length) note(errs.join(' '));
 }
-const toApi = m => m.imgs?.length
-  ? { role: m.role, content: [...(m.content ? [{ type: 'text', text: m.content }] : []), ...m.imgs.map(url => ({ type: 'image_url', image_url: { url } }))] }
-  : { role: m.role, content: m.content };
+// Teks yang benar-benar dikirim ke penyedia: pesan + isi file, lalu disensor kalau sensor aktif.
+const fileBlock = f => `\n\n--- File: ${f.name}${f.info ? ` (${f.info})` : ''} ---\n${f.text}${f.cut ? '\n[isi file dipotong karena terlalu panjang]' : ''}\n--- Akhir file ---`;
+const apiText = m => { const t = m.content + (m.files || []).map(fileBlock).join(''); return cfg.redact ? redact(t, cur.map, words) : t; };
+function toApi(m) {
+  const t = apiText(m);
+  return m.imgs?.length ? { role: m.role, content: [{ type: 'text', text: t }, ...m.imgs.map(url => ({ type: 'image_url', image_url: { url } }))] } : { role: m.role, content: t };
+}
+const textOf = m => (typeof m.content === 'string' ? m.content : m.content[0].text);
+function addCap(body, m, sent) {
+  const c = countTags(sent), parts = [['NOMOR', 'nomor'], ['NAMA', 'nama'], ['EMAIL', 'email']].filter(([k]) => c[k]).map(([k, w]) => `${c[k]} ${w}`);
+  let t = parts.length ? `Disensor sebelum dikirim: ${parts.join(', ')}.` : '';
+  if (cfg.redact && m.imgs?.length) t += (t ? ' ' : '') + 'Gambar dikirim apa adanya.';
+  if (t) body.parentNode.append(el('div', 'cap', t));
+}
 $('attach').onclick = () => $('file').click();
 $('file').onchange = () => { addFiles($('file').files); $('file').value = ''; };
 // Tempel: gambar dari clipboard dilampirkan, kecuali clipboard juga berisi teks (misalnya salin dari Word).
 document.addEventListener('paste', e => {
   if (e.target.closest?.('dialog') || e.clipboardData?.getData('text/plain')) return;
-  const f = [...(e.clipboardData?.files || [])].filter(x => x.type.startsWith('image/'));
+  const f = [...(e.clipboardData?.files || [])];
   if (f.length) { e.preventDefault(); addFiles(f); }
 });
+const dialogOpen = () => !!document.querySelector('dialog[open]');
 const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
-addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.toggle('drag', !$('dlg').open); } });
+addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.toggle('drag', !dialogOpen()); } });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
 addEventListener('drop', e => {
   if (!hasFiles(e)) return;
   e.preventDefault(); document.body.classList.remove('drag');
-  if ($('dlg').open) return;
-  const f = [...e.dataTransfer.files], im = f.filter(x => x.type.startsWith('image/'));
-  im.length ? addFiles(im) : note('Yang bisa dilampirkan hanya file gambar.');
+  if (!dialogOpen()) addFiles(e.dataTransfer.files);
 });
 
 $('send').onsubmit = async e => {
   e.preventDefault();
   if (ctl) return ctl.abort();
-  const imgs = pending.slice(), q = $('q').value.trim() || (imgs.length ? 'Jelaskan isi gambar ini.' : ''); if (!q) return;
+  if (pending.some(p => p.kind === 'busy')) return note('Tunggu sebentar, file masih dibaca.');
+  const items = pending.slice(), imgs = items.filter(p => p.kind === 'img').map(p => p.url);
+  const files = items.filter(p => p.kind === 'file').map(({ name, text, info, cut }) => ({ name, text, info, cut }));
+  const q = $('q').value.trim() || (imgs.length && files.length ? 'Jelaskan isi lampiran ini.' : imgs.length ? 'Jelaskan isi gambar ini.' : files.length ? 'Jelaskan isi file ini.' : '');
+  if (!q) return;
   if (!key || !cfg.base) return openSettings();
   document.querySelectorAll('.msg.error').forEach(n => n.remove());
   if (imgs.length && !supportsImages()) return note(noImgMsg());
   $('q').value = ''; grow(); pending = []; drawTray();
-  const user = { role: 'user', content: q, imgs };
-  const mine = bubble('user', q, imgs), out = bubble('assistant', 'Menunggu jawaban…'); bottom();
+  const user = { role: 'user', content: q, imgs, files }, map = cur.map;
+  const msgs = [...chat, user].map(toApi);
+  const sys = [cfg.sys && (cfg.redact ? redact(cfg.sys, map, words) : cfg.sys), msgs.some(m => hasTags(textOf(m))) && TAG_NOTE].filter(Boolean).join('\n\n');
+  const messages = [...(sys ? [{ role: 'system', content: sys }] : []), ...msgs];
+  const mine = bubble('user', q, imgs, files); addCap(mine, user, textOf(msgs.at(-1)));
+  const out = bubble('assistant', 'Menunggu jawaban…'); bottom();
   const my = ctl = new AbortController(); $('go').textContent = 'Stop';
   let text = '', err = null;
   try {
-    const messages = [...(cfg.sys ? [{ role: 'system', content: cfg.sys }] : []), ...chat, user].map(toApi);
     const r = await api(cfg, key, '/chat/completions', { model: cfg.model, messages, stream: true }, my.signal);
     await readReply(r, t => {
       const l = $('log'), near = l.scrollHeight - l.scrollTop - l.clientHeight < 80;
-      text += t; render(out, text); if (near) bottom();
+      text += t; render(out, restore(text, map)); if (near) bottom();
     });
     if (!text) err = new Error('API tidak mengirim teks jawaban.');
   } catch (x) { if (x.name !== 'AbortError') err = x; }
   if (ctl !== my) return; // chat sudah direset
   ctl = null; $('go').textContent = 'Kirim';
   if (text) {
-    chat.push(user, { role: 'assistant', content: text }); addCopy(out, text);
+    chat.push(user, { role: 'assistant', content: text }); addCopy(out, () => restore(text, map));
+    persist();
   } else {
     out.parentNode.remove(); mine.parentNode.remove();
     if (!$('q').value) { $('q').value = q; grow(); }
-    if (!pending.length) { pending = imgs; drawTray(); }
+    if (!pending.length) { pending = items; drawTray(); }
   }
   if (err) { bubble('error', err.message); bottom(); }
 };
-function reset() { const c = ctl; ctl = null; c?.abort(); $('go').textContent = 'Kirim'; chat = []; redraw(); }
-$('new').onclick = () => { if (!chat.length || confirm('Mulai chat baru? Chat sekarang akan hilang.')) reset(); };
+function reset() { const c = ctl; ctl = null; c?.abort(); $('go').textContent = 'Kirim'; chat = []; cur = { map: newMap() }; redraw(); }
+$('new').onclick = () => { if (!chat.length || vault.open || confirm('Mulai chat baru? Chat sekarang tidak disimpan dan akan hilang.')) reset(); };
+const titleOf = m => (m.content || m.files?.[0]?.name || 'Chat').replace(/\s+/g, ' ').slice(0, 70);
+async function persist() {
+  if (!vault.open || !chat.length) return;
+  const now = Date.now();
+  if (!cur.id) Object.assign(cur, { id: crypto.randomUUID(), created: now, title: titleOf(chat[0]) });
+  cur.updated = now;
+  try { await vault.save({ ...cur, msgs: chat }); } catch (x) { note('Chat gagal disimpan ke arsip: ' + x.message); }
+}
 function grow() { const q = $('q'); q.style.height = 'auto'; q.style.height = q.scrollHeight + 2 + 'px'; }
 $('q').oninput = grow;
 $('q').onkeydown = e => {
@@ -297,16 +386,20 @@ $('q').onkeydown = e => {
 };
 function openSettings() {
   for (const f of ['base', 'model', 'sys']) $(f).value = cfg[f];
-  $('key').value = key; $('keep').checked = !!localStorage.getItem(NS + 'key'); $('test').textContent = ''; $('dlg').showModal();
+  $('red').checked = cfg.redact !== false; $('words').value = words.join('\n');
+  $('key').value = key; $('keep').checked = !!localStorage.getItem(NS + 'key'); $('test').textContent = '';
+  refreshArchiveUI(); $('dlg').showModal();
 }
-const formCfg = () => ({ base: cleanBase($('base').value), model: $('model').value.trim(), sys: $('sys').value.trim() });
+const formCfg = () => ({ base: cleanBase($('base').value), model: $('model').value.trim(), sys: $('sys').value.trim(), redact: $('red').checked });
 $('open').onclick = openSettings;
 $('close').onclick = () => $('dlg').close();
 $('set').onsubmit = e => {
   e.preventDefault(); cfg = formCfg(); key = $('key').value.trim(); save('cfg', cfg);
   sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key');
   ($('keep').checked ? localStorage : sessionStorage).setItem(NS + 'key', key);
-  showInfo(); $('dlg').close(); loadModels().catch(() => {});
+  words = [...new Set($('words').value.split('\n').map(w => w.trim()).filter(Boolean))];
+  if (vault.open) vault.savePrefs({ words }).catch(x => note('Daftar sensor gagal disimpan: ' + x.message));
+  showInfo(); $('dlg').close(); redraw(); loadModels().catch(() => {});
 };
 async function loadModels(c = cfg, k = key) {
   const j = await (await api(c, k, '/models')).json();
@@ -325,10 +418,112 @@ $('check').onclick = async () => {
   $('check').disabled = false;
 };
 $('forget').onclick = () => {
-  if (!confirm('Hapus API key dan chat ini dari browser?')) return;
-  sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key'); key = ''; $('key').value = ''; $('keep').checked = false; pending = []; drawTray(); reset(); showInfo();
+  if (!confirm('Hapus API key dari browser ini?')) return;
+  sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key'); key = ''; $('key').value = ''; $('keep').checked = false; showInfo();
 };
-redraw(); showInfo(); if (!key || !cfg.base) openSettings(); else loadModels().catch(() => {});
+
+// ---------- Arsip terenkripsi ----------
+async function refreshArchiveUI() {
+  const has = await vault.exists().catch(() => false);
+  $('arch').textContent = vault.open ? 'Chat disimpan terenkripsi di browser ini. Buka lagi lewat Riwayat.'
+    : has ? 'Arsip terkunci: chat di sesi ini tidak disimpan. Buka arsip lewat Riwayat.'
+    : 'Chat tidak disimpan dan hilang saat halaman ditutup. Aktifkan arsip lewat Riwayat.';
+  $('vstat').textContent = 'Arsip chat: ' + (vault.open ? 'aktif dan terbuka.' : has ? 'terkunci.' : 'belum aktif.');
+  $('vbtn').textContent = vault.open ? 'Kunci arsip' : has ? 'Buka arsip' : 'Aktifkan arsip';
+  $('vdel').hidden = !has;
+  $('wnote').textContent = vault.open ? 'Tersimpan terenkripsi di arsip.' : 'Arsip tidak aktif: daftar ini hilang saat halaman ditutup.';
+}
+async function afterUnlock() {
+  const p = await vault.prefs();
+  const merged = [...new Set([...(p.words || []), ...words])];
+  if (merged.length !== (p.words || []).length) await vault.savePrefs({ ...p, words: merged });
+  words = merged;
+  await refreshArchiveUI();
+}
+// Mengunci = memuat ulang halaman, supaya kunci, chat, dan daftar sensor benar-benar hilang dari memori.
+const lockNow = () => { vault.lock(); location.reload(); };
+function askVault() {
+  return new Promise(done => {
+    const d = $('vdlg'); let has = false;
+    const setup = async () => {
+      has = await vault.exists();
+      $('vt').textContent = has ? 'Buka arsip chat' : 'Simpan chat dengan kata sandi';
+      $('vtext').textContent = has ? 'Chat tersimpan terenkripsi di browser ini. Masukkan kata sandi untuk membukanya.'
+        : 'Chat akan disimpan terenkripsi di browser ini saja, tidak di server mana pun. Kalau kata sandi lupa, arsip tidak bisa dibuka lagi.';
+      $('v2wrap').hidden = has; $('vpass2').required = !has; $('vwipe').hidden = !has;
+      $('vpass').autocomplete = has ? 'current-password' : 'new-password';
+      $('vgo').textContent = has ? 'Buka' : 'Aktifkan arsip';
+      $('vskip').textContent = has ? 'Lanjut tanpa arsip' : 'Jangan simpan';
+      $('vpass').value = $('vpass2').value = ''; $('verr').textContent = '';
+    };
+    d.onclose = () => { d.onclose = null; done(); };
+    $('vform').onsubmit = async e => {
+      e.preventDefault();
+      const pw = $('vpass').value;
+      if (!has && pw !== $('vpass2').value) { $('verr').textContent = 'Kata sandi tidak sama.'; return; }
+      $('vgo').disabled = true; $('verr').textContent = has ? 'Membuka…' : 'Menyiapkan…';
+      try {
+        if (has) { if (!(await vault.unlock(pw))) { $('verr').textContent = 'Kata sandi salah.'; return; } }
+        else { await vault.create(pw); localStorage.removeItem(NS + 'vault'); }
+        await afterUnlock(); persist(); d.close();
+      } catch (x) { $('verr').textContent = 'Gagal: ' + x.message; }
+      finally { $('vgo').disabled = false; }
+    };
+    $('vskip').onclick = () => { if (!has) localStorage.setItem(NS + 'vault', 'skip'); d.close(); };
+    $('vwipe').onclick = async () => {
+      if (!confirm('Hapus semua chat di arsip? Ini tidak bisa dibatalkan.')) return;
+      await vault.wipe(); words = []; reset(); await setup(); refreshArchiveUI();
+    };
+    setup().then(() => d.showModal());
+  });
+}
+async function openChat(id) {
+  try {
+    const rec = await vault.load(id);
+    reset(); cur = { id: rec.id, title: rec.title, created: rec.created, updated: rec.updated, map: rec.map || newMap() };
+    chat = rec.msgs || []; redraw(); $('hdlg').close();
+  } catch (x) { note('Chat gagal dibuka: ' + x.message); }
+}
+async function openHistory() {
+  const list = $('hlist'); list.replaceChildren(); $('hlock').hidden = !vault.open;
+  if (!vault.open) {
+    const has = await vault.exists(), b = el('button', 'main', has ? 'Buka arsip' : 'Aktifkan arsip');
+    b.type = 'button'; b.onclick = async () => { $('hdlg').close(); await askVault(); if (vault.open) openHistory(); };
+    list.append(el('p', null, has ? 'Arsip terkunci. Buka dengan kata sandi untuk melihat chat yang tersimpan.' : 'Arsip belum aktif, jadi chat belum disimpan.'), b);
+  } else {
+    const items = await vault.list();
+    if (!items.length) list.append(el('p', null, 'Belum ada chat tersimpan. Chat disimpan otomatis setelah AI menjawab.'));
+    for (const it of items) {
+      const row = el('div', 'hrow'), o = el('button', 'open'), x = el('button', null, 'Hapus');
+      o.type = x.type = 'button';
+      o.append(el('b', null, it.title || 'Tanpa judul'), el('small', null, new Date(it.updated).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })));
+      if (it.id === cur.id) o.setAttribute('aria-current', 'true');
+      o.onclick = () => openChat(it.id);
+      x.setAttribute('aria-label', `Hapus chat ${it.title}`);
+      x.onclick = async () => { if (!confirm(`Hapus chat "${it.title}" dari arsip?`)) return; await vault.remove(it.id); if (it.id === cur.id) reset(); openHistory(); };
+      row.append(o, x); list.append(row);
+    }
+  }
+  if (!$('hdlg').open) $('hdlg').showModal();
+}
+$('hist').onclick = openHistory;
+$('hclose').onclick = () => $('hdlg').close();
+$('hlock').onclick = lockNow;
+$('vbtn').onclick = async () => { if (vault.open) return lockNow(); $('dlg').close(); await askVault(); };
+$('vdel').onclick = async () => {
+  if (!confirm('Hapus semua chat di arsip? Ini tidak bisa dibatalkan.')) return;
+  await vault.wipe(); words = []; $('words').value = ''; reset(); refreshArchiveUI();
+};
+
+async function start() {
+  $('file').accept = 'image/*,' + ACCEPT;
+  redraw(); showInfo(); drawTray();
+  try { if ((await vault.exists()) || localStorage.getItem(NS + 'vault') !== 'skip') await askVault(); }
+  catch (x) { note('Arsip tidak bisa dipakai di browser ini: ' + x.message); }
+  await refreshArchiveUI();
+  if (!key || !cfg.base) openSettings(); else loadModels().catch(() => {});
+}
+start();
 </script>
 </body>
 </html>

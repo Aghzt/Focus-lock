@@ -2,14 +2,18 @@
 
 ## Stack
 - Android: Kotlin 1.9.0, AGP 8.2.0, Gradle 8.2 (wrapper), Groovy DSL, minSdk 26, compileSdk/targetSdk 34, viewBinding. Build butuh JDK 17.
-- Web: `docs/index.html`, HTML/CSS/JS statis tanpa dependency (chat untuk API NusaGate). Mendukung teks dan gambar (format OpenAI `image_url` dengan data URL, diperkecil ke maks 2048 px). Chat hanya disimpan di memori tab.
+- Web: `docs/index.html` + modul ES di `docs/lib/`, HTML/CSS/JS statis tanpa dependency (chat untuk API NusaGate, format OpenAI).
+  - `lib/extract.js`: ambil teks dari PDF/DOCX/XLSX/PPTX/teks di browser (parser sendiri, `DecompressionStream`).
+  - `lib/redact.js`: sensor nomor ≥9 digit, email, dan daftar nama → `[NAMA_1]` dsb. sebelum dikirim; dikembalikan saat tampil.
+  - `lib/vault.js`: arsip chat terenkripsi di IndexedDB (PBKDF2 600k + AES-GCM); kunci hanya di memori tab.
+  - Gambar dikirim sebagai `image_url` data URL (maks 2048 px) dan tidak disensor.
 
 ## Command
 Jalankan dari `FocusLock_with_workflow/FocusLock/`. Butuh JDK 17 dan Android SDK (`ANDROID_HOME` atau `local.properties`).
 - Build: `./gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
 - Lint: `./gradlew lint` (lint bawaan AGP, belum ada konfigurasi khusus)
 - Test: belum ada test (tidak ada `src/test` atau `src/androidTest`)
-- Web: tidak ada build; cek di browser atau dengan Playwright
+- Web: tidak ada build. Modul ES butuh server HTTP (bukan `file://`), mis. `python3 -m http.server -d docs`; uji dengan Playwright
 
 ## Struktur kunci
 - `FocusLock_with_workflow/FocusLock/app/src/main/java/com/focuslock/`: `MainActivity` (set timer), `LockActivity` (layar kunci), `FocusService` (foreground service)
