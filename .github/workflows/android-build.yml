@@ -1,0 +1,37 @@
+name: Android Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: FocusLock_with_workflow/FocusLock
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      # working-directory di atas hanya berlaku untuk step `run`, jadi path di sini dari root repo.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: focuslock-debug-apk
+          path: FocusLock_with_workflow/FocusLock/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
