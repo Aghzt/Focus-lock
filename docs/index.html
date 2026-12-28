@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta name="referrer" content="no-referrer">
+<title>Ruang Chat</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfcfa;--ink:#14231c;--dim:#5b6b62;--line:#d9e1db;--mine:#e4eee7;--act:#0b5d3f;--on:#fff;--bad:#a3261b}
+@media(prefers-color-scheme:dark){:root{--bg:#101613;--ink:#e6ede8;--dim:#98a89f;--line:#2a352f;--mine:#1d2b24;--act:#8fe0b8;--on:#08251a;--bad:#ff9d90}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+header,main>*,form.send{width:100%;max-width:760px;margin-inline:auto}
+header{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
+header div{flex:1;min-width:0}
+h1{font-size:17px;margin:0;line-height:1.3}
+#info{display:block;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{font:inherit;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;cursor:pointer}
+button.main{background:var(--act);color:var(--on);border-color:var(--act)}
+button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--act);outline-offset:2px}
+main{flex:1;overflow-y:auto;padding:16px}
+#empty{color:var(--dim);padding-top:12vh}
+.msg{margin-bottom:20px;overflow-wrap:anywhere}
+.user .body{background:var(--mine);border-radius:12px;padding:10px 14px;width:fit-content;max-width:88%;margin-left:auto}
+.text{white-space:pre-wrap}
+.msg.error{color:var(--bad)}
+pre{overflow-x:auto;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:14px;line-height:1.5}
+code{font-family:ui-monospace,monospace;font-size:.92em}
+.copy{min-height:36px;font-size:13px;padding:0 10px;color:var(--dim);margin-top:6px}
+form.send{display:flex;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);align-items:flex-end}
+input,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
+#q{resize:none;max-height:35dvh}
+dialog{color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:14px;width:min(480px,calc(100% - 24px));max-height:92dvh;overflow:auto;padding:20px}
+dialog::backdrop{background:#0008}
+dialog h2{font-size:19px;margin:0 0 12px}
+label{display:block;margin-bottom:14px;font-size:14px}
+label.check{display:flex;gap:10px;align-items:flex-start}
+label.check input{width:20px;height:20px;flex:none}
+small{color:var(--dim);display:block}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#test{min-height:24px;font-size:14px;margin:10px 0;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Ruang Chat</h1><span id="info"></span></div>
+  <button id="new" type="button">Chat baru</button>
+  <button id="open" type="button">Atur</button>
+</header>
+<main id="log"><p id="empty">Tulis pertanyaan di bawah untuk mulai.</p></main>
+<form class="send" id="send">
+  <textarea id="q" rows="1" aria-label="Pesan" placeholder="Tulis pesan"></textarea>
+  <button class="main" id="go">Kirim</button>
+</form>
+<dialog id="dlg" aria-labelledby="dt">
+  <form id="set">
+    <h2 id="dt">Pengaturan</h2>
+    <label>Base URL API<input id="base" type="url" required placeholder="https://.../v1" autocapitalize="off"><small>Sudah terisi untuk NusaGate.</small></label>
+    <label>API key<input id="key" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="check"><input id="keep" type="checkbox"><span>Simpan key di browser ini<small>Kalau tidak dicentang, key hilang saat tab ditutup.</small></span></label>
+    <label>Model<input id="model" required list="models" autocapitalize="off" spellcheck="false"><datalist id="models"></datalist></label>
+    <label>Instruksi untuk AI (opsional)<textarea id="sys" rows="3"></textarea></label>
+    <div class="row"><button class="main">Simpan</button><button type="button" id="check">Tes koneksi</button><button type="button" id="close">Tutup</button></div>
+    <div id="test" role="status"></div>
+    <button type="button" id="forget">Hapus key dan riwayat</button>
+  </form>
+</dialog>
+<script>
+'use strict';
+const DEFAULTS = { base: 'https://api.nusagate.com/v1', model: 'deepseek-v4.1-flash-uncensored', sys: '' };
+const NS = 'ruangchat.';
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(NS + k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} };
+let cfg = { ...DEFAULTS, ...load('cfg', {}) };
+let key = sessionStorage.getItem(NS + 'key') || localStorage.getItem(NS + 'key') || '';
+let chat = load('chat', []);
+let ctl = null;
+
+// Semua teks dari API masuk lewat textContent, tidak pernah sebagai HTML.
+function render(el, text) {
+  el.replaceChildren();
+  text.split(/```/).forEach((part, i) => {
+    if (i % 2) {
+      const pre = document.createElement('pre'), code = document.createElement('code');
+      code.textContent = part.replace(/^[\w+#.-]*\n/, '').replace(/\n$/, '');
+      pre.append(code); el.append(pre);
+    } else if (part.trim()) {
+      const d = document.createElement('div'); d.className = 'text';
+      part.trim().split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).forEach(s => {
+        const tag = /^\*\*.+\*\*$/.test(s) ? 'strong' : /^`.+`$/.test(s) ? 'code' : null;
+        if (!tag) return d.append(s);
+        const n = document.createElement(tag);
+        n.textContent = tag === 'strong' ? s.slice(2, -2) : s.slice(1, -1);
+        d.append(n);
+      });
+      el.append(d);
+    }
+  });
+}
+function bubble(role, text) {
+  $('empty').hidden = true;
+  const m = document.createElement('div'), b = document.createElement('div');
+  m.className = 'msg ' + role; b.className = 'body'; m.append(b); $('log').append(m);
+  render(b, text); return b;
+}
+function addCopy(body, text) {
+  const c = document.createElement('button');
+  c.type = 'button'; c.className = 'copy'; c.textContent = 'Salin';
+  c.onclick = async () => {
+    try { await navigator.clipboard.writeText(text); c.textContent = 'Tersalin'; }
+    catch { c.textContent = 'Gagal menyalin'; }
+    setTimeout(() => c.textContent = 'Salin', 1500);
+  };
+  body.parentNode.append(c);
+}
+function redraw() {
+  document.querySelectorAll('.msg').forEach(n => n.remove());
+  $('empty').hidden = !!chat.length;
+  chat.forEach(m => { const b = bubble(m.role, m.content); if (m.role === 'assistant') addCopy(b, m.content); });
+  bottom();
+}
+const bottom = () => { $('log').scrollTop = $('log').scrollHeight; };
+const showInfo = () => { $('info').textContent = key && cfg.base ? cfg.model : 'Belum diatur'; };
+
+const cleanBase = s => s.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+async function api(c, k, path, body, signal) {
+  let r;
+  try {
+    r = await fetch(c.base + path, {
+      method: body ? 'POST' : 'GET', signal,
+      headers: { Authorization: 'Bearer ' + k, ...(body && { 'Content-Type': 'application/json' }) },
+      body: body && JSON.stringify(body)
+    });
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new Error('Tidak bisa menghubungi API. Cek internet dan Base URL. Kalau keduanya benar, API ini kemungkinan memblokir akses langsung dari browser (CORS).');
+  }
+  if (r.ok) return r;
+  const t = await r.text(); let d = t;
+  try { const j = JSON.parse(t); d = j.error?.message || j.message || j.error || t; } catch {}
+  if (typeof d !== 'string') d = JSON.stringify(d);
+  const hint = { 401: 'API key ditolak.', 402: 'Saldo tidak cukup.', 403: 'Akses ditolak.', 404: 'Alamat atau model tidak ditemukan.', 429: 'Terlalu banyak permintaan, coba lagi sebentar.' }[r.status] || 'API mengembalikan error.';
+  throw new Error(`${hint} (${r.status}) ${d.slice(0, 300)}`);
+}
+async function readReply(r, onText) {
+  if (!(r.headers.get('content-type') || '').includes('event-stream')) {
+    const t = (await r.json()).choices?.[0]?.message?.content || ''; onText(t); return;
+  }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+  const line = l => {
+    if (!l.startsWith('data:')) return;
+    const p = l.slice(5).trim(); if (!p || p === '[DONE]') return;
+    let j; try { j = JSON.parse(p); } catch { return; }
+    if (j.error) throw new Error(j.error.message || 'API menghentikan jawaban.');
+    const t = j.choices?.[0]?.delta?.content; if (t) onText(t);
+  };
+  for (;;) {
+    const { done, value } = await rd.read();
+    buf += done ? dec.decode() : dec.decode(value, { stream: true });
+    const ls = buf.split(/\r?\n/); buf = done ? '' : ls.pop();
+    ls.forEach(line); if (done) return;
+  }
+}
+$('send').onsubmit = async e => {
+  e.preventDefault();
+  if (ctl) return ctl.abort();
+  const q = $('q').value.trim(); if (!q) return;
+  if (!key || !cfg.base) return openSettings();
+  document.querySelectorAll('.msg.error').forEach(n => n.remove());
+  $('q').value = ''; grow();
+  const mine = bubble('user', q), out = bubble('assistant', 'Menunggu jawaban…'); bottom();
+  const my = ctl = new AbortController(); $('go').textContent = 'Stop';
+  let text = '', err = null;
+  try {
+    const messages = [...(cfg.sys ? [{ role: 'system', content: cfg.sys }] : []), ...chat, { role: 'user', content: q }];
+    const r = await api(cfg, key, '/chat/completions', { model: cfg.model, messages, stream: true }, my.signal);
+    await readReply(r, t => {
+      const l = $('log'), near = l.scrollHeight - l.scrollTop - l.clientHeight < 80;
+      text += t; render(out, text); if (near) bottom();
+    });
+    if (!text) err = new Error('API tidak mengirim teks jawaban.');
+  } catch (x) { if (x.name !== 'AbortError') err = x; }
+  if (ctl !== my) return; // chat sudah direset
+  ctl = null; $('go').textContent = 'Kirim';
+  if (text) {
+    chat.push({ role: 'user', content: q }, { role: 'assistant', content: text }); save('chat', chat); addCopy(out, text);
+  } else {
+    out.parentNode.remove(); mine.parentNode.remove();
+    if (!$('q').value) { $('q').value = q; grow(); }
+  }
+  if (err) { bubble('error', err.message); bottom(); }
+};
+function reset() { const c = ctl; ctl = null; c?.abort(); $('go').textContent = 'Kirim'; chat = []; save('chat', chat); redraw(); }
+$('new').onclick = () => { if (!chat.length || confirm('Mulai chat baru? Riwayat sekarang akan dihapus.')) reset(); };
+function grow() { const q = $('q'); q.style.height = 'auto'; q.style.height = q.scrollHeight + 2 + 'px'; }
+$('q').oninput = grow;
+$('q').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); if (!ctl) $('send').requestSubmit(); }
+};
+function openSettings() {
+  for (const f of ['base', 'model', 'sys']) $(f).value = cfg[f];
+  $('key').value = key; $('keep').checked = !!localStorage.getItem(NS + 'key'); $('test').textContent = ''; $('dlg').showModal();
+}
+const formCfg = () => ({ base: cleanBase($('base').value), model: $('model').value.trim(), sys: $('sys').value.trim() });
+$('open').onclick = openSettings;
+$('close').onclick = () => $('dlg').close();
+$('set').onsubmit = e => {
+  e.preventDefault(); cfg = formCfg(); key = $('key').value.trim(); save('cfg', cfg);
+  sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key');
+  ($('keep').checked ? localStorage : sessionStorage).setItem(NS + 'key', key);
+  showInfo(); $('dlg').close();
+};
+$('check').onclick = async () => {
+  if (!$('set').reportValidity()) return;
+  $('check').disabled = true; $('test').textContent = 'Mengetes…';
+  try {
+    const j = await (await api(formCfg(), $('key').value.trim(), '/models')).json();
+    const ids = (j.data || []).map(m => m.id).filter(Boolean);
+    $('models').replaceChildren(...ids.map(i => new Option(i, i)));
+    $('test').textContent = `Terhubung. ${ids.length} model tersedia.`;
+  } catch (x) { $('test').textContent = x.message; }
+  $('check').disabled = false;
+};
+$('forget').onclick = () => {
+  if (!confirm('Hapus API key dan riwayat chat dari browser ini?')) return;
+  sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key'); key = ''; $('key').value = ''; $('keep').checked = false; reset(); showInfo();
+};
+redraw(); showInfo(); if (!key || !cfg.base) openSettings();
+</script>
+</body>
+</html>
