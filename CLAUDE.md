@@ -2,7 +2,7 @@
 
 ## Stack
 - Android: Kotlin 1.9.0, AGP 8.2.0, Gradle 8.2 (wrapper), Groovy DSL, minSdk 26, compileSdk/targetSdk 34, viewBinding. Build butuh JDK 17.
-- Web: `docs/index.html`, HTML/CSS/JS statis tanpa dependency (chat untuk API NusaGate).
+- Web: `docs/index.html`, HTML/CSS/JS statis tanpa dependency (chat untuk API NusaGate). Mendukung teks dan gambar (format OpenAI `image_url` dengan data URL, diperkecil ke maks 2048 px). Chat hanya disimpan di memori tab.
 
 ## Command
 Jalankan dari `FocusLock_with_workflow/FocusLock/`. Butuh JDK 17 dan Android SDK (`ANDROID_HOME` atau `local.properties`).

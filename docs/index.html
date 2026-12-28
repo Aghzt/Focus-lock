@@ -30,7 +30,18 @@ code{font-family:ui-monospace,monospace;font-size:.92em}
 .copy{min-height:36px;font-size:13px;padding:0 10px;color:var(--dim);margin-top:6px}
 form.send{display:flex;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);align-items:flex-end}
 input,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
-#q{resize:none;max-height:35dvh}
+#q{resize:none;max-height:35dvh;flex:1;min-width:0;width:auto}
+form.send{flex-wrap:wrap}
+#attach{flex:none;width:44px;padding:0;display:grid;place-items:center}
+#tray{flex-basis:100%;display:flex;flex-wrap:wrap;gap:12px;padding-top:6px}
+#tray[hidden]{display:none}
+.thumb{position:relative}
+.thumb img{display:block;width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.thumb button{position:absolute;top:-10px;right:-10px;min-height:0;width:30px;height:30px;padding:0;border-radius:50%;background:var(--bg);line-height:1}
+.thumb button::after{content:"";position:absolute;inset:-7px}
+.imgs{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-bottom:6px}
+.imgs img{display:block;max-width:min(260px,100%);max-height:260px;border-radius:10px;border:1px solid var(--line)}
+body.drag main{outline:2px dashed var(--act);outline-offset:-8px}
 dialog{color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:14px;width:min(480px,calc(100% - 24px));max-height:92dvh;overflow:auto;padding:20px}
 dialog::backdrop{background:#0008}
 dialog h2{font-size:19px;margin:0 0 12px}
@@ -48,8 +59,11 @@ small{color:var(--dim);display:block}
   <button id="new" type="button">Chat baru</button>
   <button id="open" type="button">Atur</button>
 </header>
-<main id="log"><p id="empty">Tulis pertanyaan di bawah untuk mulai. Chat tidak disimpan di browser dan hilang saat halaman ditutup atau dimuat ulang.</p></main>
+<main id="log"><p id="empty">Tulis pertanyaan di bawah untuk mulai. Chat tidak disimpan di browser dan hilang saat halaman ditutup atau dimuat ulang.<br><br>AI juga bisa membaca gambar atau screenshot: pakai tombol gambar, tempel dengan Ctrl+V, atau seret file ke sini.</p></main>
 <form class="send" id="send">
+  <div id="tray" aria-label="Gambar yang akan dikirim" hidden></div>
+  <button type="button" id="attach" aria-label="Lampirkan gambar" title="Lampirkan gambar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></button>
+  <input type="file" id="file" accept="image/*" multiple hidden>
   <textarea id="q" rows="1" autocomplete="off" aria-label="Pesan" placeholder="Tulis pesan"></textarea>
   <button class="main" id="go">Kirim</button>
 </form>
@@ -78,6 +92,9 @@ let key = sessionStorage.getItem(NS + 'key') || localStorage.getItem(NS + 'key')
 let chat = []; // hanya di memori tab, tidak pernah ditulis ke penyimpanan
 localStorage.removeItem(NS + 'chat'); // bersihkan riwayat dari versi lama
 let ctl = null;
+let pending = []; // gambar yang menunggu dikirim (data URL), hanya di memori
+let caps = {};    // id model -> input_modalities dari /models
+const MAX_IMGS = 4, MAX_SIDE = 2048;
 
 // Semua teks dari API masuk lewat textContent, tidak pernah sebagai HTML.
 function render(el, text) {
@@ -100,11 +117,17 @@ function render(el, text) {
     }
   });
 }
-function bubble(role, text) {
+function bubble(role, text, imgs = []) {
   $('empty').hidden = true;
   const m = document.createElement('div'), b = document.createElement('div');
-  m.className = 'msg ' + role; b.className = 'body'; m.append(b); $('log').append(m);
-  render(b, text); return b;
+  m.className = 'msg ' + role; b.className = 'body';
+  if (imgs.length) {
+    const w = document.createElement('div'); w.className = 'imgs';
+    imgs.forEach((src, i) => { const im = new Image(); im.src = src; im.alt = `Gambar terlampir ${i + 1}`; w.append(im); });
+    m.append(w);
+  }
+  m.append(b); $('log').append(m);
+  render(b, text); b.hidden = !text; return b;
 }
 function addCopy(body, text) {
   const c = document.createElement('button');
@@ -119,7 +142,7 @@ function addCopy(body, text) {
 function redraw() {
   document.querySelectorAll('.msg').forEach(n => n.remove());
   $('empty').hidden = !!chat.length;
-  chat.forEach(m => { const b = bubble(m.role, m.content); if (m.role === 'assistant') addCopy(b, m.content); });
+  chat.forEach(m => { const b = bubble(m.role, m.content, m.imgs); if (m.role === 'assistant') addCopy(b, m.content); });
   bottom();
 }
 const bottom = () => { $('log').scrollTop = $('log').scrollHeight; };
@@ -164,18 +187,89 @@ async function readReply(r, onText) {
     ls.forEach(line); if (done) return;
   }
 }
+// Gambar besar diperkecil (sisi terpanjang maks 2048 px) supaya hemat token dan cepat terkirim.
+async function toDataUrl(file) {
+  const name = file.name || 'Gambar';
+  if (!file.type.startsWith('image/')) throw new Error(`${name} bukan file gambar.`);
+  if (file.size > 25e6) throw new Error(`${name} terlalu besar (maksimal 25 MB).`);
+  let bmp;
+  try { bmp = await createImageBitmap(file); }
+  catch { throw new Error(`${name} tidak bisa dibaca browser ini. Coba simpan sebagai JPG atau PNG.`); }
+  const s = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+  if (s === 1 && file.size <= 2e6 && /^image\/(png|webp)$/.test(file.type)) {
+    bmp.close();
+    return new Promise((ok, no) => {
+      const fr = new FileReader();
+      fr.onload = () => ok(fr.result); fr.onerror = () => no(new Error(`Gagal membaca ${name}.`));
+      fr.readAsDataURL(file);
+    });
+  }
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  return c.toDataURL('image/jpeg', 0.9);
+}
+const supportsImages = () => { const m = caps[cfg.model]; return !Array.isArray(m) || m.includes('image'); };
+const noImgMsg = () => `Model ${cfg.model} tidak bisa membaca gambar. Ganti model di Atur.`;
+function note(msg) { bubble('error', msg); bottom(); }
+function drawTray() {
+  $('tray').replaceChildren(...pending.map((src, i) => {
+    const d = document.createElement('div'), im = new Image(), x = document.createElement('button');
+    d.className = 'thumb'; im.src = src; im.alt = `Gambar ${i + 1}`;
+    x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', `Hapus gambar ${i + 1}`);
+    x.onclick = () => { pending.splice(i, 1); drawTray(); $('q').focus(); };
+    d.append(im, x); return d;
+  }));
+  $('tray').hidden = !pending.length;
+}
+async function addFiles(list) {
+  const files = [...list]; if (!files.length) return;
+  const errs = [];
+  for (const f of files) {
+    if (pending.length >= MAX_IMGS) { errs.push(`Maksimal ${MAX_IMGS} gambar per pesan.`); break; }
+    try { const url = await toDataUrl(f); if (pending.length < MAX_IMGS) { pending.push(url); drawTray(); } }
+    catch (x) { errs.push(x.message); }
+  }
+  if (pending.length && !supportsImages()) errs.push(noImgMsg());
+  if (errs.length) note(errs.join(' '));
+}
+const toApi = m => m.imgs?.length
+  ? { role: m.role, content: [...(m.content ? [{ type: 'text', text: m.content }] : []), ...m.imgs.map(url => ({ type: 'image_url', image_url: { url } }))] }
+  : { role: m.role, content: m.content };
+$('attach').onclick = () => $('file').click();
+$('file').onchange = () => { addFiles($('file').files); $('file').value = ''; };
+// Tempel: gambar dari clipboard dilampirkan, kecuali clipboard juga berisi teks (misalnya salin dari Word).
+document.addEventListener('paste', e => {
+  if (e.target.closest?.('dialog') || e.clipboardData?.getData('text/plain')) return;
+  const f = [...(e.clipboardData?.files || [])].filter(x => x.type.startsWith('image/'));
+  if (f.length) { e.preventDefault(); addFiles(f); }
+});
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.toggle('drag', !$('dlg').open); } });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); document.body.classList.remove('drag');
+  if ($('dlg').open) return;
+  const f = [...e.dataTransfer.files], im = f.filter(x => x.type.startsWith('image/'));
+  im.length ? addFiles(im) : note('Yang bisa dilampirkan hanya file gambar.');
+});
+
 $('send').onsubmit = async e => {
   e.preventDefault();
   if (ctl) return ctl.abort();
-  const q = $('q').value.trim(); if (!q) return;
+  const imgs = pending.slice(), q = $('q').value.trim() || (imgs.length ? 'Jelaskan isi gambar ini.' : ''); if (!q) return;
   if (!key || !cfg.base) return openSettings();
   document.querySelectorAll('.msg.error').forEach(n => n.remove());
-  $('q').value = ''; grow();
-  const mine = bubble('user', q), out = bubble('assistant', 'Menunggu jawaban…'); bottom();
+  if (imgs.length && !supportsImages()) return note(noImgMsg());
+  $('q').value = ''; grow(); pending = []; drawTray();
+  const user = { role: 'user', content: q, imgs };
+  const mine = bubble('user', q, imgs), out = bubble('assistant', 'Menunggu jawaban…'); bottom();
   const my = ctl = new AbortController(); $('go').textContent = 'Stop';
   let text = '', err = null;
   try {
-    const messages = [...(cfg.sys ? [{ role: 'system', content: cfg.sys }] : []), ...chat, { role: 'user', content: q }];
+    const messages = [...(cfg.sys ? [{ role: 'system', content: cfg.sys }] : []), ...chat, user].map(toApi);
     const r = await api(cfg, key, '/chat/completions', { model: cfg.model, messages, stream: true }, my.signal);
     await readReply(r, t => {
       const l = $('log'), near = l.scrollHeight - l.scrollTop - l.clientHeight < 80;
@@ -186,10 +280,11 @@ $('send').onsubmit = async e => {
   if (ctl !== my) return; // chat sudah direset
   ctl = null; $('go').textContent = 'Kirim';
   if (text) {
-    chat.push({ role: 'user', content: q }, { role: 'assistant', content: text }); addCopy(out, text);
+    chat.push(user, { role: 'assistant', content: text }); addCopy(out, text);
   } else {
     out.parentNode.remove(); mine.parentNode.remove();
     if (!$('q').value) { $('q').value = q; grow(); }
+    if (!pending.length) { pending = imgs; drawTray(); }
   }
   if (err) { bubble('error', err.message); bottom(); }
 };
@@ -211,24 +306,29 @@ $('set').onsubmit = e => {
   e.preventDefault(); cfg = formCfg(); key = $('key').value.trim(); save('cfg', cfg);
   sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key');
   ($('keep').checked ? localStorage : sessionStorage).setItem(NS + 'key', key);
-  showInfo(); $('dlg').close();
+  showInfo(); $('dlg').close(); loadModels().catch(() => {});
 };
+async function loadModels(c = cfg, k = key) {
+  const j = await (await api(c, k, '/models')).json();
+  const list = (j.data || []).filter(m => m.id);
+  caps = Object.fromEntries(list.map(m => [m.id, m.input_modalities || m.architecture?.input_modalities || null]));
+  $('models').replaceChildren(...list.map(m => new Option(m.id, m.id)));
+  return list.length;
+}
 $('check').onclick = async () => {
   if (!$('set').reportValidity()) return;
   $('check').disabled = true; $('test').textContent = 'Mengetes…';
   try {
-    const j = await (await api(formCfg(), $('key').value.trim(), '/models')).json();
-    const ids = (j.data || []).map(m => m.id).filter(Boolean);
-    $('models').replaceChildren(...ids.map(i => new Option(i, i)));
-    $('test').textContent = `Terhubung. ${ids.length} model tersedia.`;
+    const n = await loadModels(formCfg(), $('key').value.trim());
+    $('test').textContent = `Terhubung. ${n} model tersedia.`;
   } catch (x) { $('test').textContent = x.message; }
   $('check').disabled = false;
 };
 $('forget').onclick = () => {
   if (!confirm('Hapus API key dan chat ini dari browser?')) return;
-  sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key'); key = ''; $('key').value = ''; $('keep').checked = false; reset(); showInfo();
+  sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key'); key = ''; $('key').value = ''; $('keep').checked = false; pending = []; drawTray(); reset(); showInfo();
 };
-redraw(); showInfo(); if (!key || !cfg.base) openSettings();
+redraw(); showInfo(); if (!key || !cfg.base) openSettings(); else loadModels().catch(() => {});
 </script>
 </body>
 </html>
