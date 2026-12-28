@@ -48,9 +48,9 @@ small{color:var(--dim);display:block}
   <button id="new" type="button">Chat baru</button>
   <button id="open" type="button">Atur</button>
 </header>
-<main id="log"><p id="empty">Tulis pertanyaan di bawah untuk mulai.</p></main>
+<main id="log"><p id="empty">Tulis pertanyaan di bawah untuk mulai. Chat tidak disimpan di browser dan hilang saat halaman ditutup atau dimuat ulang.</p></main>
 <form class="send" id="send">
-  <textarea id="q" rows="1" aria-label="Pesan" placeholder="Tulis pesan"></textarea>
+  <textarea id="q" rows="1" autocomplete="off" aria-label="Pesan" placeholder="Tulis pesan"></textarea>
   <button class="main" id="go">Kirim</button>
 </form>
 <dialog id="dlg" aria-labelledby="dt">
@@ -63,7 +63,7 @@ small{color:var(--dim);display:block}
     <label>Instruksi untuk AI (opsional)<textarea id="sys" rows="3"></textarea></label>
     <div class="row"><button class="main">Simpan</button><button type="button" id="check">Tes koneksi</button><button type="button" id="close">Tutup</button></div>
     <div id="test" role="status"></div>
-    <button type="button" id="forget">Hapus key dan riwayat</button>
+    <button type="button" id="forget">Hapus key dan chat</button>
   </form>
 </dialog>
 <script>
@@ -75,7 +75,8 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(NS + k)) ?
 const save = (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} };
 let cfg = { ...DEFAULTS, ...load('cfg', {}) };
 let key = sessionStorage.getItem(NS + 'key') || localStorage.getItem(NS + 'key') || '';
-let chat = load('chat', []);
+let chat = []; // hanya di memori tab, tidak pernah ditulis ke penyimpanan
+localStorage.removeItem(NS + 'chat'); // bersihkan riwayat dari versi lama
 let ctl = null;
 
 // Semua teks dari API masuk lewat textContent, tidak pernah sebagai HTML.
@@ -185,15 +186,15 @@ $('send').onsubmit = async e => {
   if (ctl !== my) return; // chat sudah direset
   ctl = null; $('go').textContent = 'Kirim';
   if (text) {
-    chat.push({ role: 'user', content: q }, { role: 'assistant', content: text }); save('chat', chat); addCopy(out, text);
+    chat.push({ role: 'user', content: q }, { role: 'assistant', content: text }); addCopy(out, text);
   } else {
     out.parentNode.remove(); mine.parentNode.remove();
     if (!$('q').value) { $('q').value = q; grow(); }
   }
   if (err) { bubble('error', err.message); bottom(); }
 };
-function reset() { const c = ctl; ctl = null; c?.abort(); $('go').textContent = 'Kirim'; chat = []; save('chat', chat); redraw(); }
-$('new').onclick = () => { if (!chat.length || confirm('Mulai chat baru? Riwayat sekarang akan dihapus.')) reset(); };
+function reset() { const c = ctl; ctl = null; c?.abort(); $('go').textContent = 'Kirim'; chat = []; redraw(); }
+$('new').onclick = () => { if (!chat.length || confirm('Mulai chat baru? Chat sekarang akan hilang.')) reset(); };
 function grow() { const q = $('q'); q.style.height = 'auto'; q.style.height = q.scrollHeight + 2 + 'px'; }
 $('q').oninput = grow;
 $('q').onkeydown = e => {
@@ -224,7 +225,7 @@ $('check').onclick = async () => {
   $('check').disabled = false;
 };
 $('forget').onclick = () => {
-  if (!confirm('Hapus API key dan riwayat chat dari browser ini?')) return;
+  if (!confirm('Hapus API key dan chat ini dari browser?')) return;
   sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key'); key = ''; $('key').value = ''; $('keep').checked = false; reset(); showInfo();
 };
 redraw(); showInfo(); if (!key || !cfg.base) openSettings();
