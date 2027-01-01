@@ -117,6 +117,22 @@ dialog p{margin:0 0 14px}
   <div id="hlist"></div>
   <div class="row"><button type="button" id="hlock">Kunci arsip</button><button type="button" id="hclose">Tutup</button></div>
 </dialog>
+<script>
+// Tampilkan error tak terduga di layar supaya bisa di-screenshot (mis. browser terlalu lama atau skrip gagal dimuat).
+(function () {
+  function show(t) {
+    var m = document.getElementById('log'); if (!m) return;
+    var d = document.createElement('div'); d.className = 'msg error'; d.textContent = t; m.appendChild(d);
+    var e = document.getElementById('empty'); if (e) e.hidden = true;
+  }
+  addEventListener('error', function (e) {
+    if (e.target && e.target.tagName === 'SCRIPT') show('Skrip web gagal dimuat. Pastikan membuka alamat https://…github.io, bukan file yang diunduh, lalu muat ulang.');
+    else if (e.message) show('Error di halaman: ' + e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+  }, true);
+  addEventListener('unhandledrejection', function (e) { show('Error: ' + ((e.reason && e.reason.message) || e.reason)); });
+})();
+</script>
+<script nomodule>document.getElementById('log').textContent = 'Browser ini terlalu lama untuk web ini. Buka lewat Chrome versi terbaru.';</script>
 <script type="module">
 import { redact, restore, newMap, countTags, hasTags } from './lib/redact.js';
 import { vault } from './lib/vault.js';
@@ -127,7 +143,10 @@ const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(NS + k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} };
 let cfg = { ...DEFAULTS, ...load('cfg', {}) };
-let key = sessionStorage.getItem(NS + 'key') || localStorage.getItem(NS + 'key') || '';
+// Buang spasi dan karakter tak terlihat yang sering ikut tersalin; browser menolak mengirim header berisi karakter itu.
+const cleanKey = s => (s || '').replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, '');
+const badKey = k => !/^[\x21-\x7E]+$/.test(k);
+let key = cleanKey(sessionStorage.getItem(NS + 'key') || localStorage.getItem(NS + 'key'));
 let chat = [];               // pesan chat yang sedang dibuka; ke disk hanya lewat arsip terenkripsi
 let cur = { map: newMap() }; // info chat yang sedang dibuka (id, judul) dan peta sensor-nya
 let words = [];              // nama yang disensor; disimpan di arsip terenkripsi, bukan localStorage
@@ -201,6 +220,18 @@ const bottom = () => { $('log').scrollTop = $('log').scrollHeight; };
 const showInfo = () => { $('info').textContent = key && cfg.base ? cfg.model : 'Belum diatur'; };
 
 const cleanBase = s => s.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+// Cari tahu kenapa fetch gagal: offline, key berkarakter aneh, atau server tidak terjangkau dari jaringan ini.
+async function netHint(c, k, e) {
+  const detail = e?.message ? ` Detail: ${e.message}` : '';
+  if (navigator.onLine === false) return 'HP sedang offline. Sambungkan internet lalu coba lagi.';
+  if (badKey(k)) return 'API key berisi karakter yang tidak valid. Buka Atur, hapus isi kolom API key, lalu tempel ulang dari dashboard NusaGate.' + detail;
+  let host = c.base; try { host = new URL(c.base).host; } catch { return 'Base URL tidak valid. Buka Atur dan periksa Base URL.' + detail; }
+  let reach = false;
+  try { await fetch(c.base + '/models', { cache: 'no-store' }); reach = true; } catch { /* tetap tidak terjangkau */ }
+  return reach
+    ? `Server ${host} bisa dihubungi, tapi permintaan ini gagal terkirim. Coba lagi; kalau tetap gagal, kurangi lampiran atau mulai chat baru.` + detail
+    : `Browser tidak bisa menghubungi ${host}. Coba ganti jaringan (Wi-Fi ↔ data seluler), matikan VPN, Private DNS, atau pemblokir iklan, lalu coba lagi. Kalau tetap gagal, server sedang gangguan.` + detail;
+}
 async function api(c, k, path, body, signal) {
   let r;
   try {
@@ -211,7 +242,7 @@ async function api(c, k, path, body, signal) {
     });
   } catch (e) {
     if (e.name === 'AbortError') throw e;
-    throw new Error('Tidak bisa menghubungi API. Cek internet dan Base URL. Kalau keduanya benar, API ini kemungkinan memblokir akses langsung dari browser (CORS).');
+    throw new Error(await netHint(c, k, e));
   }
   if (r.ok) return r;
   const t = await r.text(); let d = t;
@@ -394,7 +425,10 @@ const formCfg = () => ({ base: cleanBase($('base').value), model: $('model').val
 $('open').onclick = openSettings;
 $('close').onclick = () => $('dlg').close();
 $('set').onsubmit = e => {
-  e.preventDefault(); cfg = formCfg(); key = $('key').value.trim(); save('cfg', cfg);
+  e.preventDefault();
+  const k = cleanKey($('key').value);
+  if (badKey(k)) { $('test').textContent = 'API key berisi karakter yang tidak valid. Tempel ulang dari dashboard NusaGate.'; return; }
+  cfg = formCfg(); key = k; save('cfg', cfg);
   sessionStorage.removeItem(NS + 'key'); localStorage.removeItem(NS + 'key');
   ($('keep').checked ? localStorage : sessionStorage).setItem(NS + 'key', key);
   words = [...new Set($('words').value.split('\n').map(w => w.trim()).filter(Boolean))];
@@ -412,7 +446,7 @@ $('check').onclick = async () => {
   if (!$('set').reportValidity()) return;
   $('check').disabled = true; $('test').textContent = 'Mengetes…';
   try {
-    const n = await loadModels(formCfg(), $('key').value.trim());
+    const n = await loadModels(formCfg(), cleanKey($('key').value));
     $('test').textContent = `Terhubung. ${n} model tersedia.`;
   } catch (x) { $('test').textContent = x.message; }
   $('check').disabled = false;
@@ -474,7 +508,7 @@ function askVault() {
       if (!confirm('Hapus semua chat di arsip? Ini tidak bisa dibatalkan.')) return;
       await vault.wipe(); words = []; reset(); await setup(); refreshArchiveUI();
     };
-    setup().then(() => d.showModal());
+    setup().then(() => d.showModal(), x => { note('Arsip tidak bisa dipakai di browser ini (' + x.message + '). Chat tetap bisa dipakai tanpa disimpan.'); d.onclose = null; done(); });
   });
 }
 async function openChat(id) {
